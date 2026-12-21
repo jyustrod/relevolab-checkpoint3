@@ -222,3 +222,35 @@ def test_acceptance_postpone_when_no_eligible_room(live, browser, evidence):
         screenshot(page, evidence, "10-aplazamiento")
     finally:
         page.close()
+
+
+def test_acceptance_live_preview_release_filters_and_rooms_map(live, browser):
+    page = browser.new_page(viewport={"width": 1366, "height": 900}, locale="es-ES")
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    try:
+        page.goto(live)
+        sign_in(page, "coordinacion")
+        page.get_by_role("link", name="Reportar incidencia para Práctica de Redes").click()
+        expect(page.get_by_label("Práctica afectada")).to_have_value("1")
+        page.get_by_label("Tipo de incidencia").select_option("stations")
+        page.get_by_label("Puestos fuera de servicio").fill("10")
+        expect(page.locator("#impact-preview")).to_contain_text("déficit de 6 plazas")
+        page.get_by_label("Describe la avería").fill("Diez equipos de la fila delantera no reciben señal de red.")
+        page.get_by_role("button", name="Enviar incidencia").click()
+        page.get_by_role("button", name="Iniciar revisión").click()
+        expect(page.get_by_text("Ajuste óptimo (+4)")).to_be_visible()
+        page.get_by_role("button", name="Reservar Aula flexible 102").click()
+        expect(page.get_by_text("Aviso listo para el grupo")).to_be_visible()
+        page.get_by_role("button", name="Liberar reserva").click()
+        expect(page.get_by_text("Reserva liberada. Puedes seleccionar otra alternativa.")).to_be_visible()
+        page.get_by_role("link", name="Mapa de aulas").click()
+        expect(page.get_by_role("heading", name="Mapa de aulas")).to_be_visible()
+        expect(page.get_by_text("Bloqueo programado")).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        page.get_by_role("link", name="Panel de continuidad").click()
+        page.get_by_role("link", name="Críticas", exact=False).click()
+        expect(page.get_by_role("link", name="RL-001", exact=False)).to_be_visible()
+        assert not errors
+    finally:
+        page.close()

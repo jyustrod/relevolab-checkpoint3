@@ -206,3 +206,66 @@ def test_legacy_schema_preserves_original_reservation_and_history(tmp_path):
         service.start_review(conn, COORDINATOR, another, NOW)
         service.resolve(conn, COORDINATOR, another, "postponed", DESCRIPTION, NOW)
         assert service.incident(conn, another)["resolution"] == "postponed"
+
+
+def test_release_reservation_frees_room_and_logs_audit(app):
+    with app.app_context():
+        conn = db.connection()
+        first = make_case(conn, 1)
+        second = make_case(conn, 2)
+        service.start_review(conn, COORDINATOR, first, NOW)
+        service.start_review(conn, COORDINATOR, second, NOW)
+        with pytest.raises(service.RuleError, match="ninguna reserva"):
+            service.release(conn, COORDINATOR, first, NOW)
+        service.reserve(conn, COORDINATOR, first, "F-102", NOW)
+        with pytest.raises(service.RuleError, match="coordinación"):
+            service.release(conn, REPORTER, first, NOW)
+        with pytest.raises(service.RuleError, match="disponible"):
+            service.reserve(conn, COORDINATOR, second, "F-102", NOW)
+        service.release(conn, COORDINATOR, first, NOW)
+        assert service.incident(conn, first)["backup_id"] is None
+        service.reserve(conn, COORDINATOR, second, "F-102", NOW)
+        assert service.incident(conn, second)["backup_id"] == "F-102"
+        assert any("Reserva liberada: Aula flexible 102" in e["detail"] for e in service.events(conn, first))
+
+
+def test_coordinator_interim_note_and_audit_csv_sanitization(app):
+    with app.app_context():
+        conn = db.connection()
+        case_id = make_case(conn)
+        service.start_review(conn, COORDINATOR, case_id, NOW)
+        with pytest.raises(service.RuleError, match="6 a 300"):
+            service.add_note(conn, COORDINATOR, case_id, "corto", NOW)
+        service.add_note(conn, COORDINATOR, case_id, "=SUM(A1:A2) Técnico en camino al lab.", NOW)
+        history = service.events(conn, case_id)
+        assert any("Nota de coordinación:" in e["detail"] for e in history)
+        case = service.describe(service.incident(conn, case_id), NOW)
+        csv_text = service.audit_csv(case, history)
+        assert csv_text.startswith("\ufeffIncidencia,")
+        assert "RL-001" in csv_text
+        assert service._csv_safe("=HYPERLINK(\"http://x\")").startswith("'")
+
+
+def test_candidates_best_fit_recommendation_and_room_overview(app):
+    with app.app_context():
+        conn = db.connection()
+        first = make_case(conn, 1)
+        second = make_case(conn, 2)
+        service.start_review(conn, COORDINATOR, first, NOW)
+        service.start_review(conn, COORDINATOR, second, NOW)
+        cands = {r["id"]: r for r in service.candidates(conn, service.incident(conn, first), NOW)}
+        assert cands["F-102"]["recommended"] is True
+        assert cands["F-102"]["surplus"] == 4
+        assert cands["F-103"]["busy_reason"] == "Bloqueo programado"
+        service.reserve(conn, COORDINATOR, first, "F-102", NOW)
+        cands2 = {r["id"]: r for r in service.candidates(conn, service.incident(conn, second), NOW)}
+        assert cands2["F-102"]["busy"] == 1
+        assert cands2["F-102"]["busy_reason"] == f"Reservada por RL-{first:03d}"
+        overview = service.room_overview(conn, NOW)
+        backups = {r["id"]: r for r in overview["backups"]}
+        labs = {r["id"]: r for r in overview["labs"]}
+        assert backups["F-102"]["state"] == "reserved"
+        assert backups["F-103"]["state"] == "blocked"
+        assert backups["F-101"]["state"] == "free"
+        assert labs["L-201"]["state"] == "incident"
+        assert labs["L-305"]["state"] == "normal"

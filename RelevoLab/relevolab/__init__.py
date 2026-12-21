@@ -6,7 +6,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from flask import (
-    Flask, abort, flash, g, redirect, render_template, request, session, url_for,
+    Flask, Response, abort, flash, g, redirect, render_template, request, session, url_for,
 )
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -16,6 +16,12 @@ from . import db, service
 MADRID = ZoneInfo("Europe/Madrid")
 PRIORITY = {
     "critical": "Crítica", "at_risk": "En riesgo", "watch": "Seguimiento", "expired": "Sesión finalizada",
+}
+FILTERS = {
+    "all": "Todas",
+    "open": "Abiertas",
+    "critical": "Críticas",
+    "resolved": "Resueltas",
 }
 DUMMY_HASH = generate_password_hash(secrets.token_hex())
 
@@ -61,7 +67,9 @@ def create_app(config=None):
     @app.after_request
     def response_headers(response):
         response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "same-origin"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; style-src 'self'; frame-ancestors 'none'; "
             "base-uri 'none'; form-action 'self'; object-src 'none'"
@@ -74,7 +82,8 @@ def create_app(config=None):
     def template_helpers():
         return dict(
             csrf=csrf, status_names=service.STATUS, category_names=service.CATEGORY,
-            outcomes=service.OUTCOMES, priority_names=PRIORITY, demo=app.config["DEMO"],
+            outcomes=service.OUTCOMES, priority_names=PRIORITY, filter_names=FILTERS,
+            demo=app.config["DEMO"],
         )
 
     @app.template_filter("time_local")
@@ -118,14 +127,44 @@ def create_app(config=None):
         conn = db.connection()
         items = service.incidents(conn, g.now)
         active = [x for x in items if x["status"] != "resolved"]
+        critical_items = [x for x in active if x["priority"] == "critical" and not x["backup_id"]]
+        resolved_items = [x for x in items if x["status"] == "resolved"]
+
+        current_filter = request.args.get("filter", "all")
+        if current_filter not in FILTERS:
+            current_filter = "all"
+        filtered = {
+            "all": items,
+            "open": active,
+            "critical": critical_items,
+            "resolved": resolved_items,
+        }[current_filter]
+        filter_counts = {
+            "all": len(items),
+            "open": len(active),
+            "critical": len(critical_items),
+            "resolved": len(resolved_items),
+        }
+
+        reportable_ids = {s["id"] for s in service.sessions_for_report(conn, g.now)}
         session_cards = [dict(x) for x in service.upcoming(conn, g.now)]
         for card in session_cards:
             card["case"] = next((x for x in items if x["session_id"] == card["id"]), None)
+            card["can_report"] = card["id"] in reportable_ids
         return render_template(
-            "board.html", incidents=items, recent_sessions=session_cards,
-            active=len(active), critical=sum(x["priority"] == "critical" and not x["backup_id"] for x in active),
+            "board.html", incidents=filtered, total_incidents=len(items),
+            current_filter=current_filter, filter_counts=filter_counts,
+            recent_sessions=session_cards,
+            active=len(active), critical=len(critical_items),
             booked=sum(x["backup_id"] is not None and x["ends"] > g.now for x in items),
             today=g.now,
+        )
+
+    @app.get("/rooms")
+    def rooms():
+        overview = service.room_overview(db.connection(), g.now)
+        return render_template(
+            "rooms.html", backups=overview["backups"], labs=overview["labs"], today=g.now,
         )
 
     @app.route("/incidents/new", methods=("GET", "POST"))
@@ -140,10 +179,16 @@ def create_app(config=None):
                 )
             except service.RuleError as error:
                 flash(str(error), "error")
-                return render_template("new.html", sessions=service.sessions_for_report(conn, g.now)), 422
+                return render_template(
+                    "new.html", sessions=service.sessions_for_report(conn, g.now),
+                    selected_session=request.form.get("session_id", ""),
+                ), 422
             flash("Incidencia comunicada a coordinación.", "success")
             return redirect(url_for("detail", incident_id=case_id), code=303)
-        return render_template("new.html", sessions=service.sessions_for_report(conn, g.now))
+        return render_template(
+            "new.html", sessions=service.sessions_for_report(conn, g.now),
+            selected_session=request.args.get("session_id", ""),
+        )
 
     @app.get("/incidents/<int:incident_id>")
     def detail(incident_id):
@@ -152,14 +197,28 @@ def create_app(config=None):
         if case is None:
             abort(404)
         case = service.describe(case, g.now)
-        rooms = (
+        rooms_list = (
             service.candidates(conn, case, g.now)
             if case["shortage"] and g.user["role"] == "coordinator" else []
         )
         return render_template(
-            "detail.html", case=case, rooms=rooms, history=service.events(conn, incident_id),
-            eligible=any(not room["busy"] and room["capacity"] >= case["attendees"] for room in rooms),
+            "detail.html", case=case, rooms=rooms_list, history=service.events(conn, incident_id),
+            eligible=any(not room["busy"] and room["capacity"] >= case["attendees"] for room in rooms_list),
             can_postpone=service.can_postpone(case, g.now),
+        )
+
+    @app.get("/incidents/<int:incident_id>/audit.csv")
+    def export_audit(incident_id):
+        conn = db.connection()
+        case = service.incident(conn, incident_id)
+        if case is None:
+            abort(404)
+        payload = service.audit_csv(case, service.events(conn, incident_id))
+        filename = f"RL-{case['id']:03d}-auditoria.csv"
+        return Response(
+            payload,
+            mimetype="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
 
     @app.post("/incidents/<int:incident_id>/<action>")
@@ -176,6 +235,12 @@ def create_app(config=None):
             elif action == "reserve":
                 service.reserve(conn, g.user, incident_id, request.form.get("room_id", ""), g.now)
                 message = "Aula alternativa reservada."
+            elif action == "release":
+                service.release(conn, g.user, incident_id, g.now)
+                message = "Reserva liberada. Puedes seleccionar otra alternativa."
+            elif action == "note":
+                service.add_note(conn, g.user, incident_id, request.form.get("update_note", ""), g.now)
+                message = "Nota de seguimiento añadida al historial."
             elif action == "resolve":
                 service.resolve(conn, g.user, incident_id, request.form.get("outcome", ""),
                                 request.form.get("note", ""), g.now)

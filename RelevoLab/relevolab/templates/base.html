@@ -16,7 +16,10 @@
         <span>Relevo<span>Lab</span></span>
       </a>
       {% if g.user %}
-      <nav aria-label="Navegación principal"><a href="{{ url_for('board') }}">Panel de continuidad</a></nav>
+      <nav aria-label="Navegación principal">
+        <a href="{{ url_for('board') }}" {{ 'aria-current=page' if request.endpoint == 'board' }}>Panel de continuidad</a>
+        <a href="{{ url_for('rooms') }}" {{ 'aria-current=page' if request.endpoint == 'rooms' }}>Mapa de aulas</a>
+      </nav>
       <div class="account">
         <span class="avatar" aria-hidden="true">{{ 'CO' if g.user.role == 'coordinator' else 'DO' }}</span>
         <span class="role">{{ 'Coordinación' if g.user.role == 'coordinator' else 'Docencia' }}</span>

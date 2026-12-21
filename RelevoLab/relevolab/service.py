@@ -1,5 +1,12 @@
+import csv
+import io
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 from .db import transaction
 
+
+MADRID = ZoneInfo("Europe/Madrid")
 
 DETAIL = """
     SELECT i.*, s.title, s.starts, s.ends, s.attendees, p.id AS planned_id,
@@ -20,6 +27,12 @@ OUTCOMES = {
     "relocated": "Sesión trasladada",
     "postponed": "Sesión aplazada",
 }
+EVENT_KINDS = {
+    "reported": "Comunicación",
+    "reviewed": "Coordinación",
+    "reserved": "Reserva",
+    "resolved": "Cierre",
+}
 
 
 class RuleError(ValueError):
@@ -32,6 +45,43 @@ def priority(available, attendees, starts, now):
     return "critical" if starts - now <= 60 * 60 else "at_risk"
 
 
+def _timing_label(starts, ends, now):
+    if ends <= now:
+        return "Sesión finalizada"
+    if starts <= now:
+        return "En curso"
+    minutes = max(1, (starts - now + 59) // 60)
+    if minutes < 120:
+        return f"En {minutes} min"
+    hours = minutes // 60
+    rem = minutes % 60
+    return f"En {hours} h {rem} min" if rem else f"En {hours} h"
+
+
+def _relay_notice(case):
+    code = f"RL-{case['id']:03d}"
+    start_str = datetime.fromtimestamp(case["starts"], MADRID).strftime("%H:%M")
+    end_str = datetime.fromtimestamp(case["ends"], MADRID).strftime("%H:%M")
+    day_str = datetime.fromtimestamp(case["starts"], MADRID).strftime("%d/%m/%Y")
+    window = f"{day_str} · {start_str}–{end_str}"
+    if case["backup_room"]:
+        return (
+            f"[RelevoLab · {code}] Cambio de aula confirmado para {case['title']} ({window}): "
+            f"la práctica se traslada de {case['planned_room']} a {case['backup_room']}."
+        )
+    if case["resolution"] == "postponed":
+        return (
+            f"[RelevoLab · {code}] Aviso de aplazamiento para {case['title']} ({window}): "
+            f"la sesión prevista en {case['planned_room']} queda aplazada por falta de alternativa disponible."
+        )
+    if case["resolution"] == "restored":
+        return (
+            f"[RelevoLab · {code}] Continuidad confirmada para {case['title']} ({window}): "
+            f"se mantiene la práctica en {case['planned_room']} tras restablecer el aula."
+        )
+    return None
+
+
 def describe(row, now):
     case = dict(row)
     case["available"] = 0 if row["category"] == "room" else row["capacity"] - row["affected"]
@@ -40,6 +90,8 @@ def describe(row, now):
         else priority(case["available"], row["attendees"], row["starts"], now)
     )
     case["shortage"] = max(0, row["attendees"] - case["available"])
+    case["timing_label"] = _timing_label(row["starts"], row["ends"], now)
+    case["relay_notice"] = _relay_notice(case)
     return case
 
 
@@ -131,21 +183,57 @@ def start_review(db, actor, case_id, now):
         _event(db, case_id, actor["username"], "reviewed", "Coordinación inició la revisión.", now)
 
 
+def add_note(db, actor, case_id, note, now):
+    _coordinator(actor)
+    note = note.strip()
+    if not 6 <= len(note) <= 300:
+        raise RuleError("Escribe una nota de seguimiento de 6 a 300 caracteres.")
+    with transaction(db):
+        _in_state(incident(db, case_id), "review")
+        _event(db, case_id, actor["username"], "reviewed", f"Nota de coordinación: {note}", now)
+
+
 def candidates(db, case, now):
     if case["status"] != "review" or case["backup_id"] or case["ends"] <= now:
         return []
-    return db.execute("""
+    rows = db.execute("""
         SELECT r.id, r.name, r.capacity,
-               EXISTS (SELECT 1 FROM room_blocks b
-                       WHERE b.room_id = r.id AND b.starts < ? AND b.ends > ?)
-               OR EXISTS (SELECT 1 FROM reservations x
-                          WHERE x.room_id = r.id AND x.starts < ? AND x.ends > ?)
-               OR EXISTS (SELECT 1 FROM sessions s
-                          WHERE s.room_id = r.id AND s.starts < ? AND s.ends > ?) AS busy
+               (SELECT 1 FROM room_blocks b
+                WHERE b.room_id = r.id AND b.starts < ? AND b.ends > ? LIMIT 1) AS has_block,
+               (SELECT x.incident_id FROM reservations x
+                WHERE x.room_id = r.id AND x.starts < ? AND x.ends > ? LIMIT 1) AS reserved_by,
+               (SELECT s.title FROM sessions s
+                WHERE s.room_id = r.id AND s.starts < ? AND s.ends > ? LIMIT 1) AS session_title
         FROM rooms r WHERE r.backup = 1 AND r.id != ?
         ORDER BY r.capacity, r.id
     """, (case["ends"], case["starts"], case["ends"], case["starts"],
           case["ends"], case["starts"], case["planned_id"])).fetchall()
+    result = []
+    recommended_marked = False
+    for row in rows:
+        busy = int(bool(row["has_block"] or row["reserved_by"] or row["session_title"]))
+        if row["reserved_by"]:
+            busy_reason = f"Reservada por RL-{row['reserved_by']:03d}"
+        elif row["has_block"]:
+            busy_reason = "Bloqueo programado"
+        elif row["session_title"]:
+            busy_reason = f"Sesión: {row['session_title']}"
+        else:
+            busy_reason = ""
+        eligible = (not busy) and row["capacity"] >= case["attendees"]
+        recommended = eligible and not recommended_marked
+        if recommended:
+            recommended_marked = True
+        result.append({
+            "id": row["id"],
+            "name": row["name"],
+            "capacity": row["capacity"],
+            "busy": busy,
+            "busy_reason": busy_reason,
+            "surplus": row["capacity"] - case["attendees"],
+            "recommended": recommended,
+        })
+    return result
 
 
 def reserve(db, actor, case_id, room_id, now):
@@ -163,6 +251,17 @@ def reserve(db, actor, case_id, room_id, now):
         db.execute("INSERT INTO reservations VALUES (?, ?, ?, ?)",
                    (case_id, room_id, case["starts"], case["ends"]))
         _event(db, case_id, actor["username"], "reserved", f"Alternativa reservada: {room['name']}.", now)
+
+
+def release(db, actor, case_id, now):
+    _coordinator(actor)
+    with transaction(db):
+        case = incident(db, case_id)
+        _in_state(case, "review")
+        if not case["backup_id"]:
+            raise RuleError("Esta incidencia no tiene ninguna reserva activa que liberar.")
+        db.execute("DELETE FROM reservations WHERE incident_id = ?", (case_id,))
+        _event(db, case_id, actor["username"], "reviewed", f"Reserva liberada: {case['backup_room']}.", now)
 
 
 def can_postpone(case, now):
@@ -187,3 +286,79 @@ def resolve(db, actor, case_id, outcome, note, now):
         db.execute("UPDATE incidents SET status = 'resolved', resolution = ? WHERE id = ?",
                    (outcome, case_id))
         _event(db, case_id, actor["username"], "resolved", f"{OUTCOMES[outcome]}. {note}", now)
+
+
+def room_overview(db, now):
+    rooms = [dict(r) for r in db.execute(
+        "SELECT id, name, capacity, backup FROM rooms ORDER BY backup DESC, capacity, id"
+    ).fetchall()]
+    blocks = db.execute(
+        "SELECT room_id, starts, ends FROM room_blocks WHERE ends > ? ORDER BY starts", (now,)
+    ).fetchall()
+    active_reservations = db.execute("""
+        SELECT r.room_id, r.incident_id, r.starts, r.ends, s.title, s.attendees, i.status
+        FROM reservations r
+        JOIN incidents i ON i.id = r.incident_id
+        JOIN sessions s ON s.id = i.session_id
+        WHERE r.ends > ? ORDER BY r.starts
+    """, (now,)).fetchall()
+    upcoming_sessions = db.execute("""
+        SELECT s.id, s.title, s.room_id, s.starts, s.ends, s.attendees,
+               (SELECT i.id FROM incidents i
+                WHERE i.session_id = s.id AND i.status != 'resolved'
+                ORDER BY i.id DESC LIMIT 1) AS active_incident_id
+        FROM sessions s WHERE s.ends > ? ORDER BY s.starts
+    """, (now,)).fetchall()
+
+    backups, labs = [], []
+    for room in rooms:
+        rid = room["id"]
+        room["blocks"] = [dict(b) for b in blocks if b["room_id"] == rid]
+        room["reservations"] = [dict(r) for r in active_reservations if r["room_id"] == rid]
+        room["sessions"] = [dict(s) for s in upcoming_sessions if s["room_id"] == rid]
+        room["active_incidents"] = [s["active_incident_id"] for s in room["sessions"] if s["active_incident_id"]]
+        if room["backup"]:
+            if room["reservations"]:
+                room["state"] = "reserved"
+                room["state_label"] = "Con reserva activa"
+            elif room["blocks"]:
+                room["state"] = "blocked"
+                room["state_label"] = "Bloqueo programado"
+            else:
+                room["state"] = "free"
+                room["state_label"] = "Disponible"
+            backups.append(room)
+        else:
+            if room["active_incidents"]:
+                room["state"] = "incident"
+                room["state_label"] = "Con incidencia activa"
+            else:
+                room["state"] = "normal"
+                room["state_label"] = "Operativo"
+            labs.append(room)
+    return {"backups": backups, "labs": labs}
+
+
+def _csv_safe(value):
+    text = str(value)
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
+def audit_csv(case, history):
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["Incidencia", "Fecha (Europe/Madrid)", "Hora", "Tipo", "Actor", "Detalle"])
+    code = f"RL-{case['id']:03d}"
+    for entry in history:
+        dt = datetime.fromtimestamp(entry["happened"], MADRID)
+        writer.writerow([
+            code,
+            dt.strftime("%d/%m/%Y"),
+            dt.strftime("%H:%M:%S"),
+            EVENT_KINDS.get(entry["kind"], entry["kind"]),
+            _csv_safe(entry["name"]),
+            _csv_safe(entry["detail"]),
+        ])
+    return "\ufeff" + buf.getvalue()

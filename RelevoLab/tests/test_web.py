@@ -100,3 +100,43 @@ def test_dashboard_counts_valid_reserved_and_unresolved_expired_cases(app):
     assert metric(client, "Reservas vigentes") == 0
     assert metric(client, "Críticas sin alternativa") == 0
     assert "Sesión finalizada" in client.get(another.location).text
+
+
+def test_board_filters_rooms_overview_release_note_and_csv_export(app):
+    reporter = app.test_client()
+    log_in(reporter, "docencia")
+    new_form = reporter.get("/incidents/new?session_id=2")
+    assert new_form.status_code == 200
+    assert new_form.headers["X-Frame-Options"] == "DENY"
+    assert "camera=()" in new_form.headers["Permissions-Policy"]
+    assert 'value="2"' in new_form.text and "selected" in new_form.text
+
+    address = make_report(reporter).location
+    assert submit(reporter, address + "/note", {"update_note": "Intento sin permiso."}).status_code == 403
+    assert submit(reporter, address + "/release").status_code == 403
+
+    coord = app.test_client()
+    log_in(coord, "coordinacion")
+    assert "RL-001" in coord.get("/?filter=critical").text
+    assert "Sin incidencias en este filtro" in coord.get("/?filter=resolved").text
+
+    submit(coord, address + "/review")
+    submit(coord, address + "/note", {"update_note": "Técnico revisando el cuadro eléctrico del aula."})
+    submit(coord, address + "/reserve", {"room_id": "F-102"})
+    rooms_page = coord.get("/rooms")
+    assert rooms_page.status_code == 200
+    assert "Mapa de aulas" in rooms_page.text and "Con reserva activa" in rooms_page.text
+
+    detail_with_booking = coord.get(address).text
+    assert "Liberar reserva" in detail_with_booking
+    assert "Aviso listo para el grupo" in detail_with_booking
+
+    submit(coord, address + "/release")
+    assert "Reserva liberada: Aula flexible 102." in coord.get(address).text
+
+    export = coord.get(address + "/audit.csv")
+    assert export.status_code == 200
+    assert "text/csv" in export.headers["Content-Type"]
+    assert 'filename="RL-001-auditoria.csv"' in export.headers["Content-Disposition"]
+    assert "Nota de coordinación: Técnico revisando el cuadro eléctrico del aula." in export.text
+    assert "Reserva liberada: Aula flexible 102." in export.text

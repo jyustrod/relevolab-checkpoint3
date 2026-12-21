@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}Mapa de aulas{% endblock %}
+{% block content %}
+<a class="back" href="{{ url_for('board') }}">← Volver al panel</a>
+<div class="page-head">
+  <div>
+    <p class="eyebrow">Capacidad y ocupación · {{ today|day_local }}</p>
+    <h1>Mapa de aulas</h1>
+    <p class="subtitle">Disponibilidad en tiempo real de aulas alternativas y estado de los laboratorios docentes.</p>
+  </div>
+  <a class="button primary" href="{{ url_for('new') }}"><span aria-hidden="true">＋</span> Comunicar incidencia</a>
+</div>
+<div class="board-grid">
+  <section class="panel" aria-labelledby="backup-rooms">
+    <div class="panel-head">
+      <h2 id="backup-rooms">Aulas alternativas (respaldo)</h2>
+      <span class="count">{{ backups|length }}</span>
+    </div>
+    <ul class="room-overview-list">
+      {% for room in backups %}
+      <li>
+        <div class="room-overview-head">
+          <div>
+            <strong>{{ room.name }}</strong>
+            <small>{{ room.id }} · {{ room.capacity }} plazas</small>
+          </div>
+          <span class="pill {{ 'covered' if room.state == 'free' else 'at_risk' if room.state == 'reserved' else 'neutral' }}">{{ room.state_label }}</span>
+        </div>
+        {% if room.reservations %}
+        <ul class="slot-list">
+          {% for res in room.reservations %}
+          <li>
+            <a href="{{ url_for('detail', incident_id=res.incident_id) }}">RL-{{ '%03d'|format(res.incident_id) }} · {{ res.title }}</a>
+            <span>{{ res.starts|day_local }} · {{ res.starts|time_local }}–{{ res.ends|time_local }} ({{ res.attendees }} asistentes)</span>
+          </li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+        {% if room.blocks %}
+        <ul class="slot-list">
+          {% for blk in room.blocks %}
+          <li>
+            <strong>Bloqueo programado</strong>
+            <span>{{ blk.starts|day_local }} · {{ blk.starts|time_local }}–{{ blk.ends|time_local }}</span>
+          </li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+        {% if not room.reservations and not room.blocks %}
+        <p class="muted room-free-note">Sin bloqueos ni reservas en las próximas franjas.</p>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  <section class="panel" aria-labelledby="teaching-labs">
+    <div class="panel-head">
+      <h2 id="teaching-labs">Laboratorios docentes</h2>
+      <span class="count">{{ labs|length }}</span>
+    </div>
+    <ul class="room-overview-list">
+      {% for room in labs %}
+      <li>
+        <div class="room-overview-head">
+          <div>
+            <strong>{{ room.name }}</strong>
+            <small>{{ room.id }} · {{ room.capacity }} puestos</small>
+          </div>
+          <span class="pill {{ 'critical' if room.state == 'incident' else 'covered' }}">{{ room.state_label }}</span>
+        </div>
+        {% if room.sessions %}
+        <ul class="slot-list">
+          {% for s in room.sessions %}
+          <li>
+            <span><strong>{{ s.title }}</strong> · {{ s.starts|day_local }} {{ s.starts|time_local }}–{{ s.ends|time_local }} ({{ s.attendees }}/{{ room.capacity }})</span>
+            {% if s.active_incident_id %}
+            <a class="inline-link" href="{{ url_for('detail', incident_id=s.active_incident_id) }}">Ver RL-{{ '%03d'|format(s.active_incident_id) }}</a>
+            {% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="muted room-free-note">Sin prácticas pendientes.</p>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+</div>
+{% endblock %}

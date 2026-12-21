@@ -10,7 +10,7 @@
     <label for="session_id">Práctica afectada</label>
     <select id="session_id" name="session_id" required>
       <option value="">Selecciona una práctica</option>
-      {% for item in sessions %}<option value="{{ item.id }}" {{ 'selected' if request.form.get('session_id') == item.id|string }}>
+      {% for item in sessions %}<option value="{{ item.id }}" data-capacity="{{ item.capacity }}" data-attendees="{{ item.attendees }}" data-room="{{ item.room }}" {{ 'selected' if selected_session == item.id|string }}>
         {{ item.title }} · {{ item.starts|day_local }} {{ item.starts|time_local }} · {{ item.capacity }} puestos
       </option>{% endfor %}
     </select>
@@ -24,9 +24,10 @@
       <input id="affected" name="affected" type="number" min="1" inputmode="numeric" value="{{ request.form.get('affected', '') }}" aria-describedby="affected-help">
       <small id="affected-help">Indícalo si solo parte del aula está afectada.</small>
     </div>
+    <div id="impact-preview" class="impact-preview" aria-live="polite" hidden></div>
     <label for="description">Describe la avería</label>
     <textarea id="description" name="description" required minlength="12" maxlength="500" rows="4" aria-describedby="description-help">{{ request.form.get('description', '') }}</textarea>
-    <small id="description-help">Entre 12 y 500 caracteres. Evita nombres y otros datos personales.</small>
+    <small id="description-help" class="help-row"><span>Entre 12 y 500 caracteres. Evita nombres y otros datos personales.</span><span class="char-count" data-count-for="description"></span></small>
     <div class="form-actions"><a class="button secondary" href="{{ url_for('board') }}">Cancelar</a><button type="submit" class="button primary">Enviar incidencia</button></div>
   </form>
   {% else %}<p class="empty">No hay prácticas disponibles para abrir una incidencia.</p>{% endif %}

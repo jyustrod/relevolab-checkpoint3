@@ -39,7 +39,7 @@ Open [http://127.0.0.1:8000](http://127.0.0.1:8000) and stop with `Ctrl+C`. Veri
 ### 2. Secondary Scenario — Postponement (No Eligible Backup Room)
 With Networks Lab holding `F-102`, report **Aula inoperativa** for the overlapping **Taller de Desarrollo Web** (*Web Development Workshop*). Start review: `F-101` is too small and both `F-102` and `F-103` are occupied. Select **Sesión aplazada** (*Session Postponed*) with a reason—the board displays **Aplazada** while keeping the active booking for Networks Lab intact.
 
-## Automated Verification Suite (23 Tests)
+## Automated Verification Suite (28 Tests)
 
 ```sh
 python -m pip install -r requirements-test.txt
@@ -52,8 +52,8 @@ python -m pytest -ra
 
 | Path | Responsibility |
 |---|---|
-| `relevolab/__init__.py` | HTTP routes (`B2`), session auth & RBAC (`C1`), CSRF/CSP security headers |
-| `relevolab/service.py` | Capacity deficit, 60-min priority (`C2`), atomic `reserve()` & `resolve()` (`C3`) |
+| `relevolab/__init__.py` | HTTP routes (`B2`), board filters, `/rooms` map, CSV audit export, RBAC (`C1`), CSRF/CSP headers |
+| `relevolab/service.py` | Capacity deficit, urgency timing, best-fit backup recommendation (`C2`), atomic `reserve()`/`release()`/`add_note()`/`resolve()` (`C3`) |
 | `relevolab/db.py`, `relevolab/schema.sql` | SQLite WAL, foreign keys, `BEGIN IMMEDIATE` transactions & `migrate_v1()` |
-| `relevolab/templates/`, `relevolab/static/` | Server-rendered responsive HTML/CSS (`390 px`+) & progressive JS (`B1`) |
-| `tests/` | 13 domain/concurrency/migration tests, 6 HTTP contract tests, 4 Playwright E2E tests |
+| `relevolab/templates/`, `relevolab/static/` | Server-rendered responsive HTML/CSS (`390 px`+), live impact preview & copyable group notices (`B1`) |
+| `tests/` | 16 domain/concurrency/migration tests, 7 HTTP contract tests, 5 Playwright E2E tests |

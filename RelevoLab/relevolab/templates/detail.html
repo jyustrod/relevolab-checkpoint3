@@ -3,7 +3,11 @@
 {% block content %}
 <a class="back" href="{{ url_for('board') }}">← Volver al panel</a>
 <div class="page-head">
-  <div><p class="eyebrow">RL-{{ '%03d'|format(case.id) }} · {{ category_names[case.category] }}</p><h1>{{ case.title }}</h1><p class="subtitle">{{ case.planned_room }} · {{ case.starts|day_local }} · {{ case.starts|time_local }}–{{ case.ends|time_local }}</p></div>
+  <div>
+    <p class="eyebrow">RL-{{ '%03d'|format(case.id) }} · {{ category_names[case.category] }}{% if case.status != 'resolved' %} · {{ case.timing_label }}{% endif %}</p>
+    <h1>{{ case.title }}</h1>
+    <p class="subtitle">{{ case.planned_room }} · {{ case.starts|day_local }} · {{ case.starts|time_local }}–{{ case.ends|time_local }}</p>
+  </div>
   <span class="pill {{ 'resolved' if case.status == 'resolved' else 'covered' if case.backup_id and case.priority != 'expired' else case.priority }}">{{ status_names[case.status] if case.status == 'resolved' else 'Alternativa reservada' if case.backup_id and case.priority != 'expired' else priority_names[case.priority] }}</span>
 </div>
 <div class="board-grid">
@@ -16,8 +20,27 @@
         <div><dt>Puestos utilizables</dt><dd>{{ case.available }}</dd></div>
         <div><dt>Déficit en aula original</dt><dd>{{ case.shortage }}</dd></div>
       </dl>
-      {% if case.backup_room %}<p class="inline-notice">Aula confirmada <strong>{{ case.backup_room }}</strong> · {{ case.starts|time_local }}–{{ case.ends|time_local }}</p>{% endif %}
+      {% if case.backup_room %}
+      <div class="inline-notice inline-notice-row">
+        <span>Aula confirmada <strong>{{ case.backup_room }}</strong> · {{ case.starts|time_local }}–{{ case.ends|time_local }}</span>
+        {% if g.user.role == 'coordinator' and case.status == 'review' %}
+        <form method="post" action="{{ url_for('advance', incident_id=case.id, action='release') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf() }}">
+          <button type="submit" class="button secondary compact-btn">Liberar reserva</button>
+        </form>
+        {% endif %}
+      </div>
+      {% endif %}
       {% if case.resolution %}<p class="inline-notice"><strong>{{ outcomes[case.resolution] }}</strong></p>{% endif %}
+      {% if case.relay_notice %}
+      <div class="relay-box">
+        <div class="relay-head">
+          <strong>Aviso listo para el grupo</strong>
+          <button type="button" class="button secondary compact-btn" data-copy-target="relay-notice-text">Copiar aviso</button>
+        </div>
+        <p id="relay-notice-text" class="relay-text">{{ case.relay_notice }}</p>
+      </div>
+      {% endif %}
     </section>
     {% if g.user.role == 'coordinator' and case.status != 'resolved' %}
     <section class="panel content-panel" aria-labelledby="actions">
@@ -32,14 +55,21 @@
       <h3>Aulas alternativas</h3>
       <ul class="room-list">
         {% for room in rooms %}
-        <li><div><strong>{{ room.name }}</strong><small>{{ room.capacity }} plazas</small></div>
+        <li class="{{ 'recommended-room' if room.recommended }}">
+          <div>
+            <strong>{{ room.name }}</strong>
+            <small>
+              {{ room.capacity }} plazas
+              {% if room.recommended %} · Ajuste óptimo (+{{ room.surplus }}){% elif room.busy and room.busy_reason %} · {{ room.busy_reason }}{% elif not room.busy and room.surplus >= 0 %} · +{{ room.surplus }} libres{% endif %}
+            </small>
+          </div>
           {% if room.capacity < case.attendees %}<span class="pill neutral">Capacidad insuficiente</span>
           {% elif room.busy %}<span class="pill neutral">Ocupada en esa franja</span>
           {% else %}
           <form method="post" action="{{ url_for('advance', incident_id=case.id, action='reserve') }}">
             <input type="hidden" name="csrf_token" value="{{ csrf() }}">
             <input type="hidden" name="room_id" value="{{ room.id }}">
-            <button type="submit" class="button secondary" aria-label="Reservar {{ room.name }}">Reservar</button>
+            <button type="submit" class="button {{ 'primary' if room.recommended else 'secondary' }}" aria-label="Reservar {{ room.name }}">Reservar</button>
           </form>
           {% endif %}
         </li>
@@ -49,6 +79,15 @@
       {% if not eligible and not case.backup_id and case.shortage %}
       <p class="decision-note">No hay alternativas reservables para esta sesión. Puedes registrar el aplazamiento y su motivo.</p>
       {% endif %}
+      <details class="note-details">
+        <summary>Añadir nota de seguimiento (sin cerrar)</summary>
+        <form method="post" action="{{ url_for('advance', incident_id=case.id, action='note') }}" class="form-stack">
+          <input type="hidden" name="csrf_token" value="{{ csrf() }}">
+          <label for="update_note">Actualización operativa</label>
+          <textarea id="update_note" name="update_note" minlength="6" maxlength="300" rows="2" required placeholder="Ej.: Soporte técnico revisa el cuadro eléctrico del aula."></textarea>
+          <div class="form-actions"><button type="submit" class="button secondary">Registrar nota</button></div>
+        </form>
+      </details>
       <form method="post" action="{{ url_for('advance', incident_id=case.id, action='resolve') }}" class="form-stack close-form">
         <input type="hidden" name="csrf_token" value="{{ csrf() }}">
         <label for="outcome">Resultado del cierre</label>
@@ -58,6 +97,7 @@
         </select>
         <label for="note">Nota de cierre</label>
         <textarea id="note" name="note" minlength="12" maxlength="300" rows="2" required></textarea>
+        <small id="note-help" class="help-row"><span>Entre 12 y 300 caracteres.</span><span class="char-count" data-count-for="note"></span></small>
         <div class="form-actions"><button type="submit" class="button primary">Resolver incidencia</button></div>
       </form>
       {% endif %}
@@ -65,7 +105,10 @@
     {% endif %}
   </div>
   <section class="panel content-panel" aria-labelledby="history">
-    <h2 id="history">Historial</h2>
+    <div class="history-head">
+      <h2 id="history">Historial</h2>
+      <a class="button secondary compact-btn" href="{{ url_for('export_audit', incident_id=case.id) }}">Exportar CSV</a>
+    </div>
     <ol class="timeline">
       {% for entry in history %}
       <li><span class="timeline-dot" aria-hidden="true"></span><strong>{{ entry.detail }}</strong><span>{{ entry.name }} · {{ entry.happened|day_local }} {{ entry.happened|time_local }}</span></li>
