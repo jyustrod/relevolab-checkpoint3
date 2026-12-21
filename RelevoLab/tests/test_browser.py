@@ -246,7 +246,7 @@ def test_acceptance_live_preview_release_filters_and_rooms_map(live, browser):
         expect(page.get_by_text("Reserva liberada. Puedes seleccionar otra alternativa.")).to_be_visible()
         page.get_by_role("link", name="Mapa de aulas").click()
         expect(page.get_by_role("heading", name="Mapa de aulas")).to_be_visible()
-        expect(page.get_by_text("Bloqueo programado")).to_be_visible()
+        expect(page.locator(".pill", has_text="Bloqueo programado")).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         page.get_by_role("link", name="Panel de continuidad").click()
         page.get_by_role("link", name="Críticas", exact=False).click()
