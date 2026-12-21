@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Comunicar incidencia{% endblock %}
+{% block content %}
+<a class="back" href="{{ url_for('board') }}">← Volver al panel</a>
+<div class="page-head"><div><h1>Comunicar incidencia</h1><p class="subtitle">Identifica la sesión y cuántos puestos pueden utilizarse.</p></div></div>
+<section class="panel content-panel form-panel">
+  {% if sessions %}
+  <form method="post" class="form-stack" id="report-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf() }}">
+    <label for="session_id">Práctica afectada</label>
+    <select id="session_id" name="session_id" required>
+      <option value="">Selecciona una práctica</option>
+      {% for item in sessions %}<option value="{{ item.id }}" {{ 'selected' if request.form.get('session_id') == item.id|string }}>
+        {{ item.title }} · {{ item.starts|day_local }} {{ item.starts|time_local }} · {{ item.capacity }} puestos
+      </option>{% endfor %}
+    </select>
+    <label for="category">Tipo de incidencia</label>
+    <select id="category" name="category" required>
+      <option value="">Selecciona un tipo</option>
+      {% for value, label in category_names.items() %}<option value="{{ value }}" {{ 'selected' if request.form.get('category') == value }}>{{ label }}</option>{% endfor %}
+    </select>
+    <div id="affected-field" class="field">
+      <label for="affected">Puestos fuera de servicio</label>
+      <input id="affected" name="affected" type="number" min="1" inputmode="numeric" value="{{ request.form.get('affected', '') }}" aria-describedby="affected-help">
+      <small id="affected-help">Indícalo si solo parte del aula está afectada.</small>
+    </div>
+    <label for="description">Describe la avería</label>
+    <textarea id="description" name="description" required minlength="12" maxlength="500" rows="4" aria-describedby="description-help">{{ request.form.get('description', '') }}</textarea>
+    <small id="description-help">Entre 12 y 500 caracteres. Evita nombres y otros datos personales.</small>
+    <div class="form-actions"><a class="button secondary" href="{{ url_for('board') }}">Cancelar</a><button type="submit" class="button primary">Enviar incidencia</button></div>
+  </form>
+  {% else %}<p class="empty">No hay prácticas disponibles para abrir una incidencia.</p>{% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,17 @@
+# Python & virtual environments
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local runtime & generated artifacts
+RelevoLab/instance/
+RelevoLab/evidence/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+relevolab-source.zip
+
+# OS files
+.DS_Store
+Thumbs.db

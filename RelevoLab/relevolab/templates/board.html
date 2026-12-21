@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow">Laboratorios · {{ today|day_local }}</p>
+    <h1>Panel de continuidad</h1>
+    <p class="subtitle">Averías, capacidad y alternativas para las próximas prácticas.</p>
+  </div>
+  <a class="button primary" href="{{ url_for('new') }}"><span aria-hidden="true">＋</span> Comunicar incidencia</a>
+</div>
+<section class="metrics" aria-label="Indicadores">
+  <div class="metric"><span class="metric-mark" aria-hidden="true">▤</span><strong>{{ active }}</strong><span>Incidencias abiertas</span></div>
+  <div class="metric critical-metric"><span class="metric-mark" aria-hidden="true">!</span><strong>{{ critical }}</strong><span>Críticas sin alternativa</span></div>
+  <div class="metric"><span class="metric-mark" aria-hidden="true">✓</span><strong>{{ booked }}</strong><span>Reservas vigentes</span></div>
+</section>
+<div class="board-grid">
+  <section class="panel" aria-labelledby="incidents">
+    <div class="panel-head"><h2 id="incidents">Incidencias</h2><span class="count">{{ incidents|length }}</span></div>
+    {% if incidents %}
+    <ul class="case-list">
+      {% for item in incidents %}
+      <li><a href="{{ url_for('detail', incident_id=item.id) }}">
+        <span class="case-main"><span class="eyebrow id">RL-{{ '%03d'|format(item.id) }} · {{ category_names[item.category] }}</span><strong>{{ item.title }}</strong><span class="muted">{{ item.planned_room }} · {{ item.starts|day_local }} a las {{ item.starts|time_local }}</span></span>
+        <span class="case-meta">
+          <span class="pill {{ 'resolved' if item.status == 'resolved' else 'covered' if item.backup_id and item.priority != 'expired' else item.priority }}">{{ status_names[item.status] if item.status == 'resolved' else 'Alternativa reservada' if item.backup_id and item.priority != 'expired' else priority_names[item.priority] }}</span>
+          {% if item.status != 'resolved' %}<span class="muted">{{ status_names[item.status] }}</span>{% endif %}
+        </span>
+        <span class="chevron" aria-hidden="true">›</span>
+      </a></li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <div class="empty"><span class="empty-icon" aria-hidden="true">✓</span><h3>No hay incidencias registradas</h3><p>Las incidencias comunicadas aparecerán aquí.</p></div>
+    {% endif %}
+  </section>
+  <section class="panel" aria-labelledby="agenda">
+    <div class="panel-head"><h2 id="agenda">Próximas prácticas</h2></div>
+    {% if recent_sessions %}
+    <ul class="agenda-list">
+      {% for item in recent_sessions %}
+      <li>
+        <div class="agenda-time"><strong>{{ item.starts|time_local }}</strong><span>{{ item.starts|day_local }}</span></div>
+        <div><h3>{{ item.title }}</h3>
+          <p>{{ item.case.backup_room if item.case and item.case.resolution == 'relocated' else item.room }} · {{ item.attendees }} plazas</p>
+          {% if item.case and item.case.status != 'resolved' %}
+            <a class="inline-link" href="{{ url_for('detail', incident_id=item.case.id) }}">{{ 'Alternativa ' ~ item.case.backup_id if item.case.backup_id else priority_names[item.case.priority] }}</a>
+          {% elif item.case and item.case.resolution == 'relocated' %}<span class="pill covered">Trasladada</span>
+          {% elif item.case and item.case.resolution == 'postponed' %}<a class="pill at_risk" href="{{ url_for('detail', incident_id=item.case.id) }}">Aplazada</a>{% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="empty">No hay prácticas en el calendario de esta instancia.</p>{% endif %}
+  </section>
+</div>
+{% endblock %}

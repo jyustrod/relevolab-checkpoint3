@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Panel{% endblock %} · RelevoLab</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="{{ url_for('static', filename='app.js') }}" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Ir al contenido</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="{{ url_for('board' if g.user else 'login') }}">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span>Relevo<span>Lab</span></span>
+      </a>
+      {% if g.user %}
+      <nav aria-label="Navegación principal"><a href="{{ url_for('board') }}">Panel de continuidad</a></nav>
+      <div class="account">
+        <span class="avatar" aria-hidden="true">{{ 'CO' if g.user.role == 'coordinator' else 'DO' }}</span>
+        <span class="role">{{ 'Coordinación' if g.user.role == 'coordinator' else 'Docencia' }}</span>
+        <form action="{{ url_for('logout') }}" method="post">
+          <input type="hidden" name="csrf_token" value="{{ csrf() }}">
+          <button type="submit" class="link-button">Salir</button>
+        </form>
+      </div>
+      {% endif %}
+    </div>
+  </header>
+  <main id="main" class="{% block main_class %}shell{% endblock %}">
+    {% for kind, message in get_flashed_messages(with_categories=true) %}
+    <p class="notice {{ kind }}" role="{{ 'alert' if kind == 'error' else 'status' }}">{{ message }}</p>
+    {% endfor %}
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="footer"><div class="shell">{{ 'Entorno de demostración · Datos ficticios' if demo else 'Continuidad de laboratorios' }}<span>Europe/Madrid</span></div></footer>
+</body>
+</html>

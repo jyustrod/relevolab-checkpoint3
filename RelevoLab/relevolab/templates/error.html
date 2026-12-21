@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% block title %}Error {{ code }}{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>{{ message }}</h1><p class="subtitle">Código {{ code }}</p></div></div>
+<a class="button primary" href="{{ url_for('board' if g.user else 'login') }}">Volver al inicio</a>
+{% endblock %}

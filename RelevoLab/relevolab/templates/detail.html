@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Incidencia RL-{{ '%03d'|format(case.id) }}{% endblock %}
+{% block content %}
+<a class="back" href="{{ url_for('board') }}">← Volver al panel</a>
+<div class="page-head">
+  <div><p class="eyebrow">RL-{{ '%03d'|format(case.id) }} · {{ category_names[case.category] }}</p><h1>{{ case.title }}</h1><p class="subtitle">{{ case.planned_room }} · {{ case.starts|day_local }} · {{ case.starts|time_local }}–{{ case.ends|time_local }}</p></div>
+  <span class="pill {{ 'resolved' if case.status == 'resolved' else 'covered' if case.backup_id and case.priority != 'expired' else case.priority }}">{{ status_names[case.status] if case.status == 'resolved' else 'Alternativa reservada' if case.backup_id and case.priority != 'expired' else priority_names[case.priority] }}</span>
+</div>
+<div class="board-grid">
+  <div class="panel-stack">
+    <section class="panel content-panel" aria-labelledby="impact">
+      <h2 id="impact">Impacto comunicado</h2>
+      <p class="description">{{ case.description }}</p>
+      <dl class="numbers">
+        <div><dt>Asistentes</dt><dd>{{ case.attendees }}</dd></div>
+        <div><dt>Puestos utilizables</dt><dd>{{ case.available }}</dd></div>
+        <div><dt>Déficit en aula original</dt><dd>{{ case.shortage }}</dd></div>
+      </dl>
+      {% if case.backup_room %}<p class="inline-notice">Aula confirmada <strong>{{ case.backup_room }}</strong> · {{ case.starts|time_local }}–{{ case.ends|time_local }}</p>{% endif %}
+      {% if case.resolution %}<p class="inline-notice"><strong>{{ outcomes[case.resolution] }}</strong></p>{% endif %}
+    </section>
+    {% if g.user.role == 'coordinator' and case.status != 'resolved' %}
+    <section class="panel content-panel" aria-labelledby="actions">
+      <h2 id="actions">Acciones de coordinación</h2>
+      {% if case.status == 'new' %}
+      <form method="post" action="{{ url_for('advance', incident_id=case.id, action='review') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf() }}">
+        <button class="button primary" type="submit">Iniciar revisión</button>
+      </form>
+      {% else %}
+      {% if rooms %}
+      <h3>Aulas alternativas</h3>
+      <ul class="room-list">
+        {% for room in rooms %}
+        <li><div><strong>{{ room.name }}</strong><small>{{ room.capacity }} plazas</small></div>
+          {% if room.capacity < case.attendees %}<span class="pill neutral">Capacidad insuficiente</span>
+          {% elif room.busy %}<span class="pill neutral">Ocupada en esa franja</span>
+          {% else %}
+          <form method="post" action="{{ url_for('advance', incident_id=case.id, action='reserve') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf() }}">
+            <input type="hidden" name="room_id" value="{{ room.id }}">
+            <button type="submit" class="button secondary" aria-label="Reservar {{ room.name }}">Reservar</button>
+          </form>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+      {% if not eligible and not case.backup_id and case.shortage %}
+      <p class="decision-note">No hay alternativas reservables para esta sesión. Puedes registrar el aplazamiento y su motivo.</p>
+      {% endif %}
+      <form method="post" action="{{ url_for('advance', incident_id=case.id, action='resolve') }}" class="form-stack close-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf() }}">
+        <label for="outcome">Resultado del cierre</label>
+        <select id="outcome" name="outcome" required>
+          <option value="">Selecciona un resultado</option>
+          {% for value, label in outcomes.items() %}{% if value == 'restored' or (value == 'relocated' and case.backup_id) or (value == 'postponed' and can_postpone) %}<option value="{{ value }}">{{ label }}</option>{% endif %}{% endfor %}
+        </select>
+        <label for="note">Nota de cierre</label>
+        <textarea id="note" name="note" minlength="12" maxlength="300" rows="2" required></textarea>
+        <div class="form-actions"><button type="submit" class="button primary">Resolver incidencia</button></div>
+      </form>
+      {% endif %}
+    </section>
+    {% endif %}
+  </div>
+  <section class="panel content-panel" aria-labelledby="history">
+    <h2 id="history">Historial</h2>
+    <ol class="timeline">
+      {% for entry in history %}
+      <li><span class="timeline-dot" aria-hidden="true"></span><strong>{{ entry.detail }}</strong><span>{{ entry.name }} · {{ entry.happened|day_local }} {{ entry.happened|time_local }}</span></li>
+      {% endfor %}
+    </ol>
+  </section>
+</div>
+{% endblock %}
